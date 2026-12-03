@@ -71,6 +71,8 @@ enum PreferenceKeys {
     static let darkPalette = "preferences.palette.dark"
     static let lightPaletteColors = "preferences.palette.light.colors"
     static let darkPaletteColors = "preferences.palette.dark.colors"
+    static let importFillsShapes = "preferences.import.fillsShapes"
+    static let importOutlinesText = "preferences.import.outlinesText"
 }
 
 enum DrawingTextFontPreset: String, CaseIterable, Identifiable {

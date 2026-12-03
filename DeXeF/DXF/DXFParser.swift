@@ -9,16 +9,16 @@ enum DXFParser {
     private static let maxHatchPatternParallelLines = 4_000
 
     static func parse(_ text: String) -> DXFScene {
-        let pairs = makePairs(from: text)
+        let (pairs, lineCount) = makePairs(from: text)
         let headerSettings = parseHeaderSettings(in: pairs)
         let context = headerSettings.withDimensionStyles(parseDimensionStyles(in: pairs, fallback: headerSettings.defaultDimensionStyle))
         let layerDefinitions = parseLayerDefinitions(in: pairs)
         let blockDefinitions = parseBlockDefinitions(in: pairs, context: context)
-        let primitives = parseEntities(in: pairs, blockDefinitions: blockDefinitions, context: context)
-        return makeScene(layerDefinitions: layerDefinitions, primitives: primitives, unit: context.unit)
+        let (primitives, entities) = parseEntities(in: pairs, lineCount: lineCount, blockDefinitions: blockDefinitions, context: context)
+        return makeScene(layerDefinitions: layerDefinitions, primitives: primitives, entities: entities, unit: context.unit)
     }
 
-    private static func makePairs(from text: String) -> [DXFPair] {
+    private static func makePairs(from text: String) -> (pairs: [DXFPair], lineCount: Int) {
         let lines = text
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
@@ -30,11 +30,11 @@ enum DXFParser {
             let codeText = lines[index].trimmingCharacters(in: .whitespacesAndNewlines)
             let value = lines[index + 1].trimmingCharacters(in: .whitespacesAndNewlines)
             if let code = Int(codeText) {
-                pairs.append(DXFPair(code: code, value: value))
+                pairs.append(DXFPair(code: code, value: value, line: index))
             }
             index += 2
         }
-        return pairs
+        return (pairs, lines.count)
     }
 
     private static func parseLayerDefinitions(in pairs: [DXFPair]) -> [DXFLayerDefinition] {
@@ -335,10 +335,15 @@ enum DXFParser {
 
     private static func parseEntities(
         in pairs: [DXFPair],
+        lineCount: Int,
         blockDefinitions: [String: DXFBlockDefinition],
         context: DXFHeaderSettings
-    ) -> [DXFPrimitive] {
+    ) -> (primitives: [DXFPrimitive], entities: [DXFEntity]) {
         var primitives: [DXFPrimitive] = []
+        var entities: [DXFEntity] = []
+        // An INSERT that says attributes follow owns them and the SEQEND
+        // that ends them: they are selected with it and removed with it.
+        var attributeOwner: Int?
         var index = 0
 
         while index < pairs.count {
@@ -358,20 +363,44 @@ enum DXFParser {
 
                 let type = pairs[index].value.uppercased()
                 let record = collectRecord(from: pairs, startingAt: index)
+                let firstLine = pairs[index].line
+                let firstPrimitive = primitives.count
 
                 if type == "POLYLINE" {
                     let result = parseClassicPolyline(header: record.pairs, pairs: pairs, startingAt: record.nextIndex)
                     primitives.append(contentsOf: result.primitives)
                     index = result.nextIndex
-                    continue
+                    // The vertices leave off inside their SEQEND.
+                    while index < pairs.count, pairs[index].code != 0 {
+                        index += 1
+                    }
+                } else {
+                    primitives.append(contentsOf: parseEntity(type: type, pairs: record.pairs, blockDefinitions: blockDefinitions, context: context))
+                    index = record.nextIndex
                 }
 
-                primitives.append(contentsOf: parseEntity(type: type, pairs: record.pairs, blockDefinitions: blockDefinitions, context: context))
-                index = record.nextIndex
+                // An entity has the lines up to the next one's.
+                let lines = firstLine..<(index < pairs.count ? pairs[index].line : lineCount)
+                let entity: Int
+                if let owner = attributeOwner, type == "ATTRIB" || type == "SEQEND" {
+                    entity = owner
+                    entities[owner] = DXFEntity(typeName: entities[owner].typeName, lines: entities[owner].lines.lowerBound..<lines.upperBound)
+                    if type == "SEQEND" {
+                        attributeOwner = nil
+                    }
+                } else {
+                    entity = entities.count
+                    entities.append(DXFEntity(typeName: type, lines: lines))
+                    let attributesFollow = type == "INSERT" && firstValue(code: 66, in: record.pairs).flatMap(Int.init) == 1
+                    attributeOwner = attributesFollow ? entity : nil
+                }
+                for primitive in firstPrimitive..<primitives.count {
+                    primitives[primitive].entityIndex = entity
+                }
             }
         }
 
-        return primitives
+        return (primitives, entities)
     }
 
     private static func parseEntity(
@@ -2978,6 +3007,19 @@ enum DXFParser {
                 }
 
                 let command = text[next]
+                // Single-line TEXT has no formatting codes: a backslash is a
+                // backslash unless it starts a Unicode escape.
+                if !isMultiline {
+                    if command == "U" || command == "u",
+                       let unicode = unicodeEscape(in: text, at: index) {
+                        append(String(unicode.character))
+                        index = unicode.nextIndex
+                    } else {
+                        append("\\")
+                        index = next
+                    }
+                    continue
+                }
                 switch command {
                 case "P", "p", "X", "x":
                     if isMultiline {
@@ -3035,7 +3077,8 @@ enum DXFParser {
                 }
             }
 
-            if character != "{" && character != "}" {
+            // Braces group formatting in MTEXT; in TEXT they are characters.
+            if !isMultiline || (character != "{" && character != "}") {
                 append(String(character))
             }
             index = text.index(after: index)
@@ -3201,11 +3244,12 @@ enum DXFParser {
             return nil
         }
 
+        // The escape is always four digits: in "\U+00D840" the 40 is text.
         var hexIndex = text.index(after: plusIndex)
         var hex = ""
         while hexIndex < text.endIndex,
               text[hexIndex].isHexDigit,
-              hex.count < 6 {
+              hex.count < 4 {
             hex.append(text[hexIndex])
             hexIndex = text.index(after: hexIndex)
         }
@@ -3711,6 +3755,7 @@ enum DXFParser {
     private static func makeScene(
         layerDefinitions: [DXFLayerDefinition],
         primitives: [DXFPrimitive],
+        entities: [DXFEntity],
         unit: DXFUnit
     ) -> DXFScene {
         var counts: [String: Int] = [:]
@@ -3741,7 +3786,7 @@ enum DXFParser {
             )
         }
 
-        return DXFScene(layers: layers, primitives: primitives, unit: unit)
+        return DXFScene(layers: layers, primitives: primitives, unit: unit, entities: entities)
     }
 
     private static func parseCommonEntityValues(_ pairs: [DXFPair]) -> (layerName: String, colorIndex: Int?, trueColor: SIMD4<Float>?) {
@@ -3841,6 +3886,9 @@ enum DXFParser {
 private struct DXFPair {
     let code: Int
     let value: String
+    /// The line the code stands on, counted from zero; the value is on the
+    /// next.
+    let line: Int
 
     func isMarker(_ marker: String) -> Bool {
         code == 0 && value.uppercased() == marker

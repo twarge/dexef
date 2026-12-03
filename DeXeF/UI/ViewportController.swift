@@ -19,6 +19,11 @@ final class ViewportController: ObservableObject {
     // Not published: it only gates gesture handlers and never affects layout.
     private(set) var isMultiTouchSequenceActive = false
 
+    // Whether Shift or Command was down when the touch now on the canvas
+    // began: a tap then adds to the selection. Not published, like the flag
+    // above.
+    var touchExtendsSelection = false
+
     func beginMultiTouchSequence() {
         isMultiTouchSequenceActive = true
     }

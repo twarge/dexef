@@ -12,6 +12,71 @@ struct DXFScene {
     let layers: [DXFLayer]
     let primitives: [DXFPrimitive]
     let unit: DXFUnit
+    /// The entities of the file's ENTITIES sections, in the order they
+    /// stand there. A primitive names the one it was drawn from by its
+    /// place in this list.
+    let entities: [DXFEntity]
+    /// What was drawn of entities since removed. None of it is drawn, but
+    /// the view goes on being framed as if it were, so that removing an
+    /// entity at the edge of a drawing does not move the rest.
+    let removedPrimitives: [DXFPrimitive]
+
+    init(
+        layers: [DXFLayer],
+        primitives: [DXFPrimitive],
+        unit: DXFUnit,
+        entities: [DXFEntity] = [],
+        removedPrimitives: [DXFPrimitive] = []
+    ) {
+        self.layers = layers
+        self.primitives = primitives
+        self.unit = unit
+        self.entities = entities
+        self.removedPrimitives = removedPrimitives
+    }
+
+    /// The scene without the given entities. Its layers are the same ones,
+    /// counting what is left on them.
+    func removing(_ removed: Set<Int>) -> DXFScene {
+        guard !removed.isEmpty else { return self }
+
+        var kept: [DXFPrimitive] = []
+        var gone = removedPrimitives
+        var counts: [String: Int] = [:]
+        kept.reserveCapacity(primitives.count)
+        for primitive in primitives {
+            if let entity = primitive.entityIndex, removed.contains(entity) {
+                gone.append(primitive)
+            } else {
+                kept.append(primitive)
+                counts[primitive.layerName, default: 0] += 1
+            }
+        }
+
+        return DXFScene(
+            layers: layers.map {
+                DXFLayer(
+                    name: $0.name,
+                    colorIndex: $0.colorIndex,
+                    isVisibleByDefault: $0.isVisibleByDefault,
+                    primitiveCount: counts[$0.name, default: 0]
+                )
+            },
+            primitives: kept,
+            unit: unit,
+            entities: entities,
+            removedPrimitives: gone
+        )
+    }
+}
+
+/// One entity of a DXF file: a LINE, an INSERT with the attributes that
+/// follow it, a POLYLINE with its vertices.
+struct DXFEntity {
+    let typeName: String
+    /// The lines of the file that hold it, counted from zero as the parser
+    /// counts them: a line ends at LF, CR or CRLF.
+    let lines: Range<Int>
 }
 
 enum DXFUnit: Equatable {
@@ -292,6 +357,10 @@ struct DXFPrimitive: Identifiable {
     let trueColor: SIMD4<Float>?
     let isSelectable: Bool
     let kind: DXFPrimitiveKind
+    /// The place in `DXFScene.entities` of the entity this was drawn from.
+    /// What a block reference draws belongs to the reference, not to the
+    /// entities of the block.
+    var entityIndex: Int?
 
     init(
         layerName: String,

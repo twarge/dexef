@@ -12,6 +12,8 @@ struct PreferencesView: View {
     @AppStorage(PreferenceKeys.selectsCurveSegments) private var selectsCurveSegments = false
     @AppStorage(PreferenceKeys.textFontName) private var textFontName = DXFRenderStyle.defaultTextFontName
     @AppStorage(PreferenceKeys.coordinateDisplayUnit) private var coordinateDisplayUnitRawValue = CoordinateDisplayUnit.drawing.rawValue
+    @AppStorage(PreferenceKeys.importFillsShapes) private var importFillsShapes = false
+    @AppStorage(PreferenceKeys.importOutlinesText) private var importOutlinesText = false
     @AppStorage(PreferenceKeys.lightPalette) private var lightPaletteRawValue = PalettePreset.studio.rawValue
     @AppStorage(PreferenceKeys.darkPalette) private var darkPaletteRawValue = PalettePreset.studio.rawValue
     @AppStorage(PreferenceKeys.lightPaletteColors) private var lightPaletteColors = ""
@@ -69,6 +71,15 @@ struct PreferencesView: View {
                 Toggle("Show Grid Marks", isOn: $showsGridMarks)
                 Toggle("Show HUD", isOn: $showsHUD)
                 Toggle("Select Flattened Curve Segments", isOn: $selectsCurveSegments)
+            }
+
+            Section {
+                Toggle("Fill Shapes the Source Filled", isOn: $importFillsShapes)
+                Toggle("Draw PDF Text as Outlines", isOn: $importOutlinesText)
+            } header: {
+                Text("SVG and PDF")
+            } footer: {
+                Text("An SVG or a PDF opens converted to DXF, as outlines. With the first on, a filled shape also gets a solid hatch. With the second, the text of a PDF becomes the outlines of its letters in the page's own fonts, which keeps its look but makes a page of prose a very large drawing; without it, text stays text. Both apply the next time a file is opened.")
             }
 
             Section("Light Palette") {

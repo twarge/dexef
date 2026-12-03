@@ -42,7 +42,7 @@ enum DocumentTransfer {
     static func data(for document: DXFDocument, format: DocumentExportFormat) -> Data? {
         switch format {
         case .dxf:
-            return Data(document.sourceText.utf8)
+            return document.data
         case .pdf:
             let size = DXFPreviewDrawing.preferredSize(for: document.scene, maxDimension: 1600)
             return DXFPreviewDrawing.pdfData(for: document.scene, size: size)
@@ -59,7 +59,7 @@ enum DocumentTransfer {
     static func copyToPasteboard(_ document: DXFDocument, format: DocumentExportFormat) {
         switch format {
         case .dxf:
-            setPasteboardText(document.sourceText)
+            setPasteboardText(document.text)
         case .pdf, .png:
             guard let data = data(for: document, format: format) else { return }
             setPasteboardData(data, type: format.contentType)
@@ -264,14 +264,6 @@ struct DocumentTransferCommands: Commands {
         }
 
         CommandGroup(after: .saveItem) {
-            #if os(macOS)
-            Button("Save DXF…") {
-                resolvedExportAction?(.dxf)
-            }
-            .keyboardShortcut("s", modifiers: [.command])
-            .disabled(commandsAreDisabled)
-            #endif
-
             Menu("Export As") {
                 ForEach(DocumentExportFormat.allCases) { format in
                     Button("\(format.menuTitle)…") {
@@ -413,6 +405,8 @@ final class ActiveViewerDocument {
 
     var document: DXFDocument?
     var exportAction: ((DocumentExportFormat) -> Void)?
+    var deleteSelectionAction: (() -> Void)?
+    var selectAllEntitiesAction: (() -> Void)?
 }
 
 @MainActor

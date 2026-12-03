@@ -20,17 +20,36 @@ struct RenderSegment {
     var color: SIMD4<Float>
     var isSelectable: Bool
     var isCurveApproximation: Bool
+    /// The entity it was drawn from, by its place in `DXFScene.entities`.
+    var entity: Int?
 }
 
 struct RenderPoint {
     var center: SIMD2<Float>
     var color: SIMD4<Float>
     var isSelectable: Bool
+    var entity: Int?
 }
 
 struct RenderFillPolygon {
     let boundaryLoops: [[SIMD2<Float>]]
     let color: SIMD4<Float>
+    var entity: Int?
+}
+
+/// The upright box around a text, for telling whether a point is on it.
+struct RenderTextBox {
+    let min: SIMD2<Float>
+    let max: SIMD2<Float>
+    let entity: Int
+}
+
+/// What one entity put into a `RenderGeometry`: a run of its vertices and
+/// of its text sprites. An entity drawn as several primitives has several.
+struct RenderEntityRange {
+    let entity: Int
+    let vertices: Range<Int>
+    let textSprites: Range<Int>
 }
 
 struct RenderTextVertex {
@@ -50,6 +69,10 @@ struct RenderGeometry {
     let points: [RenderPoint]
     let filledPolygons: [RenderFillPolygon]
     let textSprites: [RenderTextSprite]
+    let textBoxes: [RenderTextBox]
+    let entityRanges: [RenderEntityRange]
+    /// The extent of everything visible, entities removed by editing
+    /// included: the view is framed by it.
     let bounds: DXFBounds?
 }
 
@@ -67,10 +90,18 @@ enum GeometryBuilder {
         var points: [RenderPoint] = []
         var filledPolygons: [RenderFillPolygon] = []
         var textSprites: [RenderTextSprite] = []
+        var textBoxes: [RenderTextBox] = []
+        var entityRanges: [RenderEntityRange] = []
         var bounds: DXFBounds?
 
         for primitive in scene.primitives where visibleLayers.contains(primitive.layerName) {
             let color = primitive.trueColor ?? palette.color(for: primitive.colorIndex ?? layerColors[primitive.layerName] ?? nil)
+            let firstVertex = vertices.count
+            let firstSegment = segments.count
+            let firstPoint = points.count
+            let firstFill = filledPolygons.count
+            let firstSprite = textSprites.count
+            var primitiveBounds: DXFBounds?
             append(
                 primitive: primitive,
                 color: color,
@@ -81,11 +112,66 @@ enum GeometryBuilder {
                 points: &points,
                 filledPolygons: &filledPolygons,
                 textSprites: &textSprites,
-                bounds: &bounds
+                bounds: &primitiveBounds
             )
+            include(primitiveBounds, in: &bounds)
+
+            // What the primitive added is its entity's.
+            guard let entity = primitive.entityIndex else { continue }
+            for index in firstSegment..<segments.count {
+                segments[index].entity = entity
+            }
+            for index in firstPoint..<points.count {
+                points[index].entity = entity
+            }
+            for index in firstFill..<filledPolygons.count {
+                filledPolygons[index].entity = entity
+            }
+            if case .text = primitive.kind, let primitiveBounds {
+                textBoxes.append(RenderTextBox(min: primitiveBounds.min, max: primitiveBounds.max, entity: entity))
+            }
+            if vertices.count > firstVertex || textSprites.count > firstSprite {
+                entityRanges.append(RenderEntityRange(
+                    entity: entity,
+                    vertices: firstVertex..<vertices.count,
+                    textSprites: firstSprite..<textSprites.count
+                ))
+            }
         }
 
-        return RenderGeometry(vertices: vertices, segments: segments, points: points, filledPolygons: filledPolygons, textSprites: textSprites, bounds: bounds)
+        // What editing removed is not drawn, only measured.
+        if scene.removedPrimitives.contains(where: { visibleLayers.contains($0.layerName) }) {
+            var unusedVertices: [RenderVertex] = []
+            var unusedSegments: [RenderSegment] = []
+            var unusedPoints: [RenderPoint] = []
+            var unusedFills: [RenderFillPolygon] = []
+            var unusedSprites: [RenderTextSprite] = []
+            for primitive in scene.removedPrimitives where visibleLayers.contains(primitive.layerName) {
+                append(
+                    primitive: primitive,
+                    color: .zero,
+                    includeTextFills: includeTextFills,
+                    textFontName: textFontName,
+                    vertices: &unusedVertices,
+                    segments: &unusedSegments,
+                    points: &unusedPoints,
+                    filledPolygons: &unusedFills,
+                    textSprites: &unusedSprites,
+                    bounds: &bounds
+                )
+            }
+        }
+
+        return RenderGeometry(
+            vertices: vertices,
+            segments: segments,
+            points: points,
+            filledPolygons: filledPolygons,
+            textSprites: textSprites,
+            textBoxes: textBoxes,
+            entityRanges: entityRanges,
+            bounds: bounds
+        )
     }
 
     private static func append(
@@ -271,16 +357,13 @@ enum GeometryBuilder {
         let loops = boundaryLoops.compactMap(cleanFillLoop)
         guard !loops.isEmpty else { return }
 
-        filledPolygons.append(RenderFillPolygon(boundaryLoops: loops, color: color))
+        filledPolygons.append(RenderFillPolygon(boundaryLoops: loops, color: color, entity: nil))
 
-        for loop in loops {
-            for point in loop {
-                include(point, in: &bounds)
-            }
-
-            for triangle in triangulateSimplePolygon(loop) {
-                appendFillTriangle(triangle.0, triangle.1, triangle.2, color: color, vertices: &vertices)
-            }
+        for point in loops.joined() {
+            include(point, in: &bounds)
+        }
+        for triangle in fillTriangles(for: loops) {
+            appendFillTriangle(triangle.0, triangle.1, triangle.2, color: color, vertices: &vertices)
         }
     }
 
@@ -335,62 +418,104 @@ enum GeometryBuilder {
         return points
     }
 
-    private static func triangulateSimplePolygon(_ rawPoints: [SIMD2<Float>]) -> [(SIMD2<Float>, SIMD2<Float>, SIMD2<Float>)] {
-        guard var points = cleanFillLoop(rawPoints) else { return [] }
-        if signedArea(points) < 0 {
-            points.reverse()
+    /// The triangles that fill a hatch's boundary loops by the even-odd rule:
+    /// a loop inside another is a hole in it, and a loop inside that an
+    /// island. A sweep up through the loops cuts their inside into
+    /// trapezoids, each lying between the same two edges for as long as the
+    /// two stay neighbours. However many points a loop has and however it
+    /// winds, the sweep cannot fail on it.
+    private static func fillTriangles(for loops: [[SIMD2<Float>]]) -> [(SIMD2<Float>, SIMD2<Float>, SIMD2<Float>)] {
+        struct Edge {
+            var low: SIMD2<Double>
+            var high: SIMD2<Double>
+
+            func x(at y: Double) -> Double {
+                // An end is given exactly, so that the trapezoids along an
+                // edge meet without a crack.
+                if y <= low.y { return low.x }
+                if y >= high.y { return high.x }
+                return low.x + (high.x - low.x) * (y - low.y) / (high.y - low.y)
+            }
         }
 
-        var indices = Array(points.indices)
+        // A level edge has no inside to its left or right.
+        var edges: [Edge] = []
+        for loop in loops {
+            for index in loop.indices {
+                let from = SIMD2<Double>(loop[index])
+                let to = SIMD2<Double>(loop[(index + 1) % loop.count])
+                if from.y < to.y {
+                    edges.append(Edge(low: from, high: to))
+                } else if from.y > to.y {
+                    edges.append(Edge(low: to, high: from))
+                }
+            }
+        }
+        guard edges.count >= 2 else { return [] }
+        edges.sort { $0.low.y < $1.low.y }
+        let levels = Set(edges.flatMap { [$0.low.y, $0.high.y] }).sorted()
+
+        /// Two edges with inside between them.
+        struct Pair: Hashable {
+            var left: Int
+            var right: Int
+        }
+
         var triangles: [(SIMD2<Float>, SIMD2<Float>, SIMD2<Float>)] = []
-        let maxIterations = max(indices.count * indices.count, 1)
-        var iterations = 0
-
-        while indices.count > 3 && iterations < maxIterations {
-            iterations += 1
-            var didClip = false
-
-            for localIndex in indices.indices {
-                let previousIndex = indices[(localIndex - 1 + indices.count) % indices.count]
-                let currentIndex = indices[localIndex]
-                let nextIndex = indices[(localIndex + 1) % indices.count]
-                let previous = points[previousIndex]
-                let current = points[currentIndex]
-                let next = points[nextIndex]
-
-                guard isConvex(previous, current, next) else { continue }
-
-                let containsPoint = indices.contains { testIndex in
-                    guard testIndex != previousIndex,
-                          testIndex != currentIndex,
-                          testIndex != nextIndex else {
-                        return false
-                    }
-                    return point(points[testIndex], isInsideTriangle: (previous, current, next))
-                }
-
-                if !containsPoint {
-                    triangles.append((previous, current, next))
-                    indices.remove(at: localIndex)
-                    didClip = true
-                    break
-                }
+        func close(_ pair: Pair, from bottom: Double, to top: Double) {
+            let left = edges[pair.left]
+            let right = edges[pair.right]
+            let corners = [
+                SIMD2(left.x(at: bottom), bottom), SIMD2(right.x(at: bottom), bottom),
+                SIMD2(right.x(at: top), top), SIMD2(left.x(at: top), top),
+            ].map { SIMD2<Float>($0) }
+            // Where the two edges meet, the trapezoid is a triangle.
+            if corners[0] != corners[1] {
+                triangles.append((corners[0], corners[1], corners[2]))
             }
-
-            if !didClip {
-                break
+            if corners[2] != corners[3] {
+                triangles.append((corners[0], corners[2], corners[3]))
             }
         }
 
-        if indices.count == 3 {
-            triangles.append((points[indices[0]], points[indices[1]], points[indices[2]]))
-        } else if triangles.isEmpty, points.count >= 3 {
-            let anchor = points[0]
-            for index in 1..<(points.count - 1) {
-                triangles.append((anchor, points[index], points[index + 1]))
+        // The trapezoids still growing, left to right, and the level each
+        // began at. They are kept in order so that the same loops always
+        // give the same triangles in the same order.
+        var open: [(pair: Pair, bottom: Double)] = []
+        var crossing: [Int] = []
+        var next = 0
+        for (bottom, top) in zip(levels, levels.dropFirst()) {
+            crossing.removeAll { edges[$0].high.y <= bottom }
+            while next < edges.count, edges[next].low.y <= bottom {
+                crossing.append(next)
+                next += 1
+            }
+            // Between two levels no edge begins or ends, so the edges that
+            // cross the strip are in one order all the way up it. The
+            // inside lies between the first and second, the third and
+            // fourth, and so on.
+            let middle = (bottom + top) / 2
+            let ordered = crossing
+                .map { (edge: $0, x: edges[$0].x(at: middle)) }
+                .sorted { $0.x < $1.x }
+            let began = Dictionary(uniqueKeysWithValues: open.map { ($0.pair, $0.bottom) })
+            var current: [(pair: Pair, bottom: Double)] = []
+            for index in stride(from: 0, to: ordered.count - 1, by: 2) {
+                let pair = Pair(left: ordered[index].edge, right: ordered[index + 1].edge)
+                current.append((pair, began[pair] ?? bottom))
+            }
+            // A trapezoid ends where its two edges stop being neighbours.
+            let continued = Set(current.map(\.pair))
+            for (pair, began) in open where !continued.contains(pair) {
+                close(pair, from: began, to: bottom)
+            }
+            open = current
+        }
+        if let top = levels.last {
+            for (pair, began) in open {
+                close(pair, from: began, to: top)
             }
         }
-
         return triangles
     }
 
@@ -404,27 +529,14 @@ enum GeometryBuilder {
         return area * 0.5
     }
 
-    private static func isConvex(_ previous: SIMD2<Float>, _ current: SIMD2<Float>, _ next: SIMD2<Float>) -> Bool {
-        cross(current - previous, next - current) > 0.0000001
-    }
-
-    private static func point(
-        _ point: SIMD2<Float>,
-        isInsideTriangle triangle: (SIMD2<Float>, SIMD2<Float>, SIMD2<Float>)
-    ) -> Bool {
-        let (first, second, third) = triangle
-        let area = cross(second - first, third - first)
-        guard abs(area) > 0.0000001 else { return false }
-
-        let firstWeight = cross(second - point, third - point) / area
-        let secondWeight = cross(third - point, first - point) / area
-        let thirdWeight = cross(first - point, second - point) / area
-        let tolerance: Float = -0.00001
-        return firstWeight >= tolerance && secondWeight >= tolerance && thirdWeight >= tolerance
-    }
-
     private static func cross(_ first: SIMD2<Float>, _ second: SIMD2<Float>) -> Float {
         first.x * second.y - first.y * second.x
+    }
+
+    private static func include(_ other: DXFBounds?, in bounds: inout DXFBounds?) {
+        guard let other else { return }
+        include(other.min, in: &bounds)
+        include(other.max, in: &bounds)
     }
 
     private static func include(_ point: SIMD2<Float>, in bounds: inout DXFBounds?) {

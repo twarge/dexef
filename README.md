@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/twarge/dexef/actions/workflows/ci.yml/badge.svg)](https://github.com/twarge/dexef/actions/workflows/ci.yml)
 
-DeXeF views DXF files on Apple devices. There are many DXF viewers on the App Store, but all of them are terrible and cost too much. This one is free, and hopefully broadly functional.
+DeXeF views DXF files on Apple devices, and makes small changes to them. There are many DXF viewers on the App Store, but all of them are terrible and cost too much. This one is free, and hopefully broadly functional.
 
 More at [twarge.com/dexef](https://twarge.com/dexef).
 
@@ -13,6 +13,8 @@ More at [twarge.com/dexef](https://twarge.com/dexef).
 - Coordinate readout with an adaptive reference grid and unit conversion.
 - Snap to vertices, edges, and curves; select two vertices, an edge, or a curve to measure distance.
 - Quick Look previews and Finder thumbnails on macOS, so DXF files preview without opening the app.
+- Light editing: click or tap an entity to select it (Shift- or Command-click for more, Select All for everything) and delete it, with undo. The rest of the file is saved exactly as it was read.
+- Opens SVG and PDF drawings converted to DXF (lines, arcs, circles, splines, text and layers, in millimetres). On the Mac the result is a new DXF document, saved with Save; elsewhere it is exported or shared as a DXF file. Filled shapes can be given solid hatches, and PDF text drawn as the outlines of its letters in the page's own fonts.
 - A bundled demo document for kicking the tires.
 
 DeXeF includes an independent DXF parser and does not bundle Autodesk code. AutoCAD and DXF are associated with Autodesk.

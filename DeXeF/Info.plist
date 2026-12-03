@@ -29,7 +29,7 @@
 			<key>CFBundleTypeName</key>
 			<string>Drawing Exchange Format</string>
 			<key>CFBundleTypeRole</key>
-			<string>Viewer</string>
+			<string>Editor</string>
 			<key>LSHandlerRank</key>
 			<string>Owner</string>
 			<key>LSItemContentTypes</key>
@@ -37,6 +37,19 @@
 				<string>com.twarge.dexef.dxf</string>
 				<string>org.libreoffice.dxf-document</string>
 				<string>com.firmshell.dxfdrawing</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Vector Drawing</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.svg-image</string>
+				<string>com.adobe.pdf</string>
 			</array>
 		</dict>
 	</array>

@@ -10,8 +10,24 @@ import AppKit
 
 struct ViewerView: View {
     let document: DXFDocument
+    /// False for a file that can only be read: nothing in it is changed.
+    let isEditable: Bool
+    /// Where the document is kept, once it is kept somewhere.
+    let fileURL: URL?
+    /// Changes the document where it is kept, which hands the view the
+    /// changed one in turn.
+    ///
+    /// The view is not given the document as a `Binding`. SwiftUI takes a
+    /// view that holds one to a file's document to have changed whenever
+    /// anything in its environment has, and draws it again; drawn, this
+    /// view publishes its commands' actions, which on iOS can change the
+    /// environment. The two then chase each other without end.
+    private let editDocument: (_ change: (inout DXFDocument) -> Void) -> Void
+    /// What the view was made for: see `==`.
+    private nonisolated let identity: Identity
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.undoManager) private var undoManager
     @Environment(\.scenePhase) private var scenePhase
     #if os(iOS) || os(visionOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -55,6 +71,9 @@ struct ViewerView: View {
     @State private var selectedVertices: [SIMD2<Float>] = []
     @State private var selectedEdge: ViewerSelectedEdge?
     @State private var selectedCurve: ViewerSelectedCurve?
+    // Whole entities, by their place in the scene's list: what Delete
+    // removes. The vertices, edge and curve above are for measuring.
+    @State private var selectedEntities: Set<Int> = []
     #if os(macOS)
     // macOS measures its window toolbar and sidebar directly; iOS takes both
     // from the detail column's safe area.
@@ -67,11 +86,21 @@ struct ViewerView: View {
     @State private var interactionGeometry: ViewerInteractionGeometry?
     @StateObject private var viewport = ViewportController()
 
-    init(document: DXFDocument) {
+    init(
+        document: DXFDocument,
+        isEditable: Bool,
+        fileURL: URL?,
+        editDocument: @escaping (_ change: (inout DXFDocument) -> Void) -> Void
+    ) {
         self.document = document
-        let initialVisibleLayers = Set(document.scene.layers.filter(\.isVisibleByDefault).map(\.name))
+        self.isEditable = isEditable
+        self.fileURL = fileURL
+        self.editDocument = editDocument
+        let scene = document.scene
+        identity = Identity(document: document.id, scene: scene.id, isEditable: isEditable, fileURL: fileURL)
+        let initialVisibleLayers = Set(scene.layers.filter(\.isVisibleByDefault).map(\.name))
         _visibleLayers = State(initialValue: initialVisibleLayers)
-        _interactionGeometry = State(initialValue: ViewerInteractionGeometry(scene: document.scene, visibleLayers: initialVisibleLayers, textFontName: DXFRenderStyle.defaultTextFontName, selectsCurveSegments: false))
+        _interactionGeometry = State(initialValue: ViewerInteractionGeometry(scene: scene, visibleLayers: initialVisibleLayers, textFontName: DXFRenderStyle.defaultTextFontName, selectsCurveSegments: false))
     }
 
     // The shell is layered into named sub-views so each modifier chain stays
@@ -95,7 +124,7 @@ struct ViewerView: View {
     private var sidebarColumn: some View {
         LayerSidebar(
             scene: document.scene,
-            documentName: document.displayName,
+            documentName: documentTitle,
             palette: renderStyle.palette,
             showsLayerActions: showsLayerActions,
             onShowDocument: showDocumentColumn,
@@ -120,6 +149,7 @@ struct ViewerView: View {
                 onChromeHiddenChange: { macChromeAutoHidden = $0 }
             ))
             .background(WindowChromeConfigurator())
+            .background(ConvertedDocumentAdopter(isConverted: document.isConverted))
         #else
         return navigationShell
         #endif
@@ -129,6 +159,8 @@ struct ViewerView: View {
         chromeShell
             .focusedSceneValue(\.defaultZoomAction, { viewport.reset() })
             .focusedSceneValue(\.clearSelectionAction, { clearSelection() })
+            .focusedSceneValue(\.deleteSelectionAction, canDeleteSelection ? { deleteSelection() } : nil)
+            .focusedSceneValue(\.selectAllEntitiesAction, { selectAllEntities() })
             .focusedSceneValue(\.showsHUD, $showsHUD)
             .focusedSceneValue(\.viewerDocument, document)
             .focusedSceneValue(\.exportDocumentAction, { format in requestExport(format) })
@@ -162,6 +194,9 @@ struct ViewerView: View {
             .onChange(of: document.id) { _, _ in
                 prepareForCurrentDocument()
             }
+            .onChange(of: document.scene.id) { _, _ in
+                sceneDidChange()
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     publishActiveDocument()
@@ -169,9 +204,7 @@ struct ViewerView: View {
             }
             .onChange(of: visibleLayers) { _, _ in
                 pointerLocation = nil
-                selectedVertices = []
-                selectedEdge = nil
-                selectedCurve = nil
+                clearSelection()
                 interactionGeometry = ViewerInteractionGeometry(scene: document.scene, visibleLayers: visibleLayers, textFontName: textFontName, selectsCurveSegments: selectsCurveSegments)
             }
             .onChange(of: textFontName) { _, _ in
@@ -209,9 +242,19 @@ struct ViewerView: View {
         GeometryReader { proxy in
             documentCanvas(contentInsets: viewportContentInsets(safeAreaInsets: proxy.safeAreaInsets))
         }
-        .navigationTitle(detailNavigationTitle)
         #if !os(macOS)
+        .navigationTitle(detailNavigationTitle)
         .toolbar {
+            if canDeleteSelection {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .destructive) {
+                        deleteSelection()
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                }
+            }
+
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     ForEach(DocumentExportFormat.allCases) { format in
@@ -299,11 +342,25 @@ struct ViewerView: View {
         #endif
     }
 
-    private func selectGeometry(at location: CGPoint, in size: CGSize, contentInsets: ViewportInsets) {
+    /// A click or tap. What is under it becomes the selection; with Shift
+    /// or Command held it is added to the selection, or taken out of it.
+    /// The vertex, edge or curve under it is also picked out for measuring,
+    /// as it was before entities could be selected.
+    private func selectGeometry(at location: CGPoint, in size: CGSize, contentInsets: ViewportInsets, extending: Bool) {
         guard let snapshot = interactionSnapshot(size: size, contentInsets: contentInsets) else {
             clearSelection()
             return
         }
+
+        let entity = snapshot.pickedEntity(near: location)
+        if extending {
+            clearMeasurement()
+            if let entity {
+                selectedEntities.formSymmetricDifference([entity])
+            }
+            return
+        }
+        selectedEntities = entity.map { [$0] } ?? []
 
         if let snap = snapshot.snappedVertex(near: location) {
             selectedEdge = nil
@@ -343,13 +400,56 @@ struct ViewerView: View {
             return
         }
 
-        clearSelection()
+        clearMeasurement()
     }
 
     private func clearSelection() {
+        clearMeasurement()
+        selectedEntities.removeAll()
+    }
+
+    private func clearMeasurement() {
         selectedVertices.removeAll()
         selectedEdge = nil
         selectedCurve = nil
+    }
+
+    // MARK: Editing
+
+    /// A converted drawing is edited as a new document on the Mac, which
+    /// asks where to save it. Elsewhere a document is saved where it was
+    /// opened, and that file is the SVG or PDF: there it is not edited.
+    private var canEdit: Bool {
+        #if os(macOS)
+        return isEditable
+        #else
+        return isEditable && !document.isConverted
+        #endif
+    }
+
+    private var canDeleteSelection: Bool {
+        canEdit && !selectedEntities.isEmpty
+    }
+
+    private func deleteSelection() {
+        guard canDeleteSelection else { return }
+        let entities = selectedEntities
+        editDocument { $0.removeEntities(entities) }
+        undoManager?.setActionName("Delete")
+    }
+
+    private func selectAllEntities() {
+        clearMeasurement()
+        selectedEntities = interactionGeometry?.picker.entities ?? []
+    }
+
+    /// The drawing changed: an entity was removed, or a removal undone.
+    /// What was selected may be gone, and what is there to pick has changed.
+    private func sceneDidChange() {
+        pointerLocation = nil
+        clearSelection()
+        interactionGeometry = ViewerInteractionGeometry(scene: document.scene, visibleLayers: visibleLayers, textFontName: textFontName, selectsCurveSegments: selectsCurveSegments)
+        publishActiveDocument()
     }
 
     private var exportPresentationBinding: Binding<Bool> {
@@ -375,9 +475,7 @@ struct ViewerView: View {
         publishActiveDocument()
         visibleLayers = Set(document.scene.layers.filter(\.isVisibleByDefault).map(\.name))
         pointerLocation = nil
-        selectedVertices = []
-        selectedEdge = nil
-        selectedCurve = nil
+        clearSelection()
         restoreViewport()
         interactionGeometry = ViewerInteractionGeometry(scene: document.scene, visibleLayers: visibleLayers, textFontName: textFontName, selectsCurveSegments: selectsCurveSegments)
     }
@@ -389,6 +487,8 @@ struct ViewerView: View {
         #if os(iOS) || os(visionOS)
         ActiveViewerDocument.shared.document = document
         ActiveViewerDocument.shared.exportAction = { format in requestExport(format) }
+        ActiveViewerDocument.shared.deleteSelectionAction = { deleteSelection() }
+        ActiveViewerDocument.shared.selectAllEntitiesAction = { selectAllEntities() }
         #endif
     }
 
@@ -444,7 +544,8 @@ struct ViewerView: View {
                         MetalSelectionAnchor(point: $0.point, role: MetalSelectionAnchorRole($0.role))
                     }
                 )
-            }
+            },
+            entities: selectedEntities
         )
     }
 
@@ -622,7 +723,35 @@ struct ViewerView: View {
             return ""
         }
         #endif
-        return document.displayName
+        return documentTitle
+    }
+
+    /// The name of the DXF file the document is kept in, which changes when
+    /// it is renamed or saved elsewhere; before it is kept anywhere, the
+    /// name it was opened with.
+    private var documentTitle: String {
+        if let fileURL, fileURL.pathExtension.lowercased() == "dxf" {
+            return fileURL.lastPathComponent
+        }
+        return document.title
+    }
+}
+
+extension ViewerView: Equatable {
+    fileprivate struct Identity: Equatable, Sendable {
+        let document: UUID
+        let scene: UUID
+        let isEditable: Bool
+        let fileURL: URL?
+    }
+
+    /// The same view while it shows the same drawing of the same document.
+    /// The scene makes the closure that changes the document anew every
+    /// time it is evaluated, and one closure is never equal to another: left
+    /// to compare the views itself, SwiftUI would draw this one again each
+    /// time. Used through `equatable()`.
+    nonisolated static func == (lhs: ViewerView, rhs: ViewerView) -> Bool {
+        lhs.identity == rhs.identity
     }
 }
 
@@ -1146,6 +1275,7 @@ private struct ViewerInteractionGeometry {
     let verticesByX: [SIMD2<Float>]
     let edgesByMinX: [ViewerEdge]
     let curves: [ViewerCurve]
+    let picker: EntityPicker
 
     init?(scene: DXFScene, visibleLayers: Set<String>, textFontName: String, selectsCurveSegments: Bool) {
         let geometry = GeometryBuilder.build(
@@ -1167,6 +1297,7 @@ private struct ViewerInteractionGeometry {
         self.bounds = bounds
         self.vertices = vertices
         self.curves = curves
+        picker = EntityPicker(geometry: geometry)
         verticesByX = vertices.sorted {
             if $0.x == $1.x {
                 return $0.y < $1.y
@@ -1453,6 +1584,11 @@ private struct ViewerInteractionSnapshot {
         }
 
         return best
+    }
+
+    /// The entity a click at `location` selects.
+    func pickedEntity(near location: CGPoint, maxDistance: CGFloat = 8) -> Int? {
+        geometry.picker.entity(at: worldPoint(for: location), tolerance: Float(maxDistance) / pixelsPerUnit)
     }
 
     func worldPoint(for screenPoint: CGPoint) -> SIMD2<Float> {

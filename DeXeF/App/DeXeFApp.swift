@@ -14,6 +14,14 @@ import UIKit
 struct DeXeFApp: App {
     @AppStorage(PreferenceKeys.theme) private var themeRawValue = AppTheme.system.rawValue
 
+    init() {
+        #if os(macOS)
+        // A new drawing has nothing in it to look at, so the app starts by
+        // asking for a file to open rather than with an empty document.
+        UserDefaults.standard.register(defaults: ["NSShowAppCentricOpenPanelInsteadOfUntitledFile": true])
+        #endif
+    }
+
     var body: some Scene {
         documentScene
 
@@ -36,21 +44,29 @@ struct DeXeFApp: App {
     private var documentScene: some Scene {
         #if os(iOS) || os(visionOS)
         DocumentGroup(newDocument: DemoDocument.defaultDocument()) { file in
-            ViewerView(document: file.document)
+            ViewerView(document: file.document, isEditable: file.isEditable, fileURL: file.fileURL) { change in
+                change(&file.document)
+            }
+                .equatable()
                 .preferredColorScheme(AppTheme.stored(themeRawValue).colorScheme)
         }
         .commands {
             ViewerCommands()
+            EditingCommands()
             NewWindowCommands()
             DocumentTransferCommands()
         }
         #else
-        DocumentGroup(viewing: DXFDocument.self) { file in
-            ViewerView(document: file.document)
+        DocumentGroup(newDocument: DXFDocument()) { file in
+            ViewerView(document: file.document, isEditable: file.isEditable, fileURL: file.fileURL) { change in
+                change(&file.document)
+            }
+                .equatable()
                 .preferredColorScheme(AppTheme.stored(themeRawValue).colorScheme)
         }
         .commands {
             ViewerCommands()
+            EditingCommands()
             DocumentTransferCommands()
             #if os(macOS)
             DemoDocumentCommands()
@@ -219,12 +235,12 @@ private enum DemoDocument {
     }
 
     /// Supplies the value serialized by the plain iOS NewDocumentButton.
-    /// macOS uses a viewing-only DocumentGroup and never calls this factory.
+    /// On macOS a new document is an empty drawing, not the demo.
     static func defaultDocument() -> DXFDocument {
         #if os(iOS) || os(visionOS)
         do {
             let document = try document()
-            NSLog("DeXeF: prepared %d-byte demo document", document.sourceText.utf8.count)
+            NSLog("DeXeF: prepared %d-byte demo document", document.data.count)
             return document
         } catch {
             NSLog("DeXeF: could not prepare demo document — %@", error.localizedDescription)

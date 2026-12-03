@@ -20,7 +20,16 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
 
     private var vertexBuffer: MTLBuffer?
     private var vertexCount = 0
-    private var textSprites: [MetalTextSprite] = []
+    /// One for each of the geometry's sprites, in its order; nil where a
+    /// texture could not be made.
+    private var textSprites: [MetalTextSprite?] = []
+    private var entityRanges: [RenderEntityRange] = []
+    // The selected entities' own vertices and sprites, drawn over the
+    // drawing in the selection's colour.
+    private var highlightedEntities: Set<Int> = []
+    private var highlightBuffer: MTLBuffer?
+    private var highlightVertexCount = 0
+    private var highlightSprites: [MetalTextSprite] = []
     private var gridVertexBuffer: MTLBuffer?
     private var gridVertexCount = 0
     private var gridCacheKey: GridCacheKey?
@@ -77,22 +86,60 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             palette: renderStyle.palette,
             textFontName: renderStyle.textFontName
         )
-        guard cacheKey != geometryCacheKey else { return }
+        guard cacheKey != geometryCacheKey else {
+            if selectionState.entities != highlightedEntities {
+                updateHighlight()
+            }
+            return
+        }
 
         let geometry = GeometryBuilder.build(scene: scene, visibleLayers: visibleLayers, palette: renderStyle.palette, textFontName: renderStyle.textFontName)
         bounds = geometry.bounds
         vertexCount = geometry.vertices.count
         textSprites = makeTextSprites(from: geometry.textSprites)
+        entityRanges = geometry.entityRanges
         geometryCacheKey = cacheKey
 
-        guard !geometry.vertices.isEmpty else {
+        if geometry.vertices.isEmpty {
             vertexBuffer = nil
+        } else {
+            vertexBuffer = geometry.vertices.withUnsafeBytes { bytes in
+                device.makeBuffer(bytes: bytes.baseAddress!, length: bytes.count, options: [.storageModeShared])
+            }
+        }
+        updateHighlight()
+    }
+
+    /// Gathers what the selected entities drew. Their vertices are copied
+    /// out of the drawing's own buffer, so a selection costs no more to
+    /// make than it has vertices.
+    private func updateHighlight() {
+        highlightedEntities = selectionState.entities
+        highlightBuffer = nil
+        highlightVertexCount = 0
+        highlightSprites = []
+        guard !highlightedEntities.isEmpty else { return }
+
+        let selected = entityRanges.filter { highlightedEntities.contains($0.entity) }
+        highlightSprites = selected.flatMap { range in textSprites[range.textSprites].compactMap(\.self) }
+
+        let stride = MemoryLayout<RenderVertex>.stride
+        let count = selected.reduce(0) { $0 + $1.vertices.count }
+        guard count > 0,
+              let vertexBuffer,
+              let buffer = device.makeBuffer(length: count * stride, options: [.storageModeShared]) else {
             return
         }
 
-        vertexBuffer = geometry.vertices.withUnsafeBytes { bytes in
-            device.makeBuffer(bytes: bytes.baseAddress!, length: bytes.count, options: [.storageModeShared])
+        var offset = 0
+        for range in selected where !range.vertices.isEmpty {
+            let length = range.vertices.count * stride
+            guard range.vertices.upperBound * stride <= vertexBuffer.length else { continue }
+            memcpy(buffer.contents() + offset, vertexBuffer.contents() + range.vertices.lowerBound * stride, length)
+            offset += length
         }
+        highlightBuffer = buffer
+        highlightVertexCount = offset / stride
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
@@ -136,6 +183,7 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         drawTextSprites(in: encoder, context: renderContext)
 
         if let renderContext {
+            drawEntityHighlight(in: encoder, context: renderContext)
             drawSelection(in: encoder, context: renderContext)
         }
 
@@ -168,13 +216,53 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         encoder.setRenderPipelineState(textPipelineState)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<RenderUniforms>.stride, index: 1)
 
-        for sprite in textSprites {
+        for case let sprite? in textSprites {
             encoder.setVertexBuffer(sprite.vertexBuffer, offset: 0, index: 0)
             encoder.setFragmentTexture(sprite.texture, index: 0)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: sprite.vertexCount)
         }
 
         encoder.setRenderPipelineState(pipelineState)
+    }
+
+    /// The selected entities again, over themselves: a soft wide pass and
+    /// then a solid one, both in the selection's colour whatever colour the
+    /// entities are.
+    private func drawEntityHighlight(in encoder: MTLRenderCommandEncoder, context: RenderContext) {
+        let accent = SIMD4<Float>(0.11, 0.45, 1.0, 1.0)
+
+        if let highlightBuffer, highlightVertexCount > 0 {
+            encoder.setRenderPipelineState(pipelineState)
+            encoder.setVertexBuffer(highlightBuffer, offset: 0, index: 0)
+
+            var halo = context.uniforms
+            halo.tint = SIMD4(accent.x, accent.y, accent.z, 0.26)
+            halo.tintAmount = 1
+            halo.lineThickness = renderStyle.lineThickness + 8
+            encoder.setVertexBytes(&halo, length: MemoryLayout<RenderUniforms>.stride, index: 1)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: highlightVertexCount)
+
+            var solid = context.uniforms
+            solid.tint = accent
+            solid.tintAmount = 1
+            solid.lineThickness = max(renderStyle.lineThickness + 1, 2.5)
+            encoder.setVertexBytes(&solid, length: MemoryLayout<RenderUniforms>.stride, index: 1)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: highlightVertexCount)
+        }
+
+        if !highlightSprites.isEmpty {
+            var uniforms = context.uniforms
+            uniforms.tint = accent
+            uniforms.tintAmount = 1
+            encoder.setRenderPipelineState(textPipelineState)
+            encoder.setVertexBytes(&uniforms, length: MemoryLayout<RenderUniforms>.stride, index: 1)
+            for sprite in highlightSprites {
+                encoder.setVertexBuffer(sprite.vertexBuffer, offset: 0, index: 0)
+                encoder.setFragmentTexture(sprite.texture, index: 0)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: sprite.vertexCount)
+            }
+            encoder.setRenderPipelineState(pipelineState)
+        }
     }
 
     private func drawSelection(in encoder: MTLRenderCommandEncoder, context: RenderContext) {
@@ -418,8 +506,8 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         return length.isFinite && length > 0 ? length : nil
     }
 
-    private func makeTextSprites(from sprites: [RenderTextSprite]) -> [MetalTextSprite] {
-        sprites.compactMap { sprite in
+    private func makeTextSprites(from sprites: [RenderTextSprite]) -> [MetalTextSprite?] {
+        sprites.map { sprite in
             guard let texture = try? textureLoader.newTexture(
                 cgImage: sprite.image,
                 options: [
@@ -666,7 +754,8 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             transform: transform,
             viewportSize: SIMD2(max(drawableWidth, 1), max(drawableHeight, 1)),
             lineThickness: renderStyle.lineThickness,
-            padding: 0
+            tintAmount: 0,
+            tint: .zero
         )
 
         return RenderContext(
@@ -690,7 +779,8 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             transform: matrix_identity_float4x4,
             viewportSize: SIMD2(viewportWidth, viewportHeight),
             lineThickness: renderStyle.lineThickness,
-            padding: 0
+            tintAmount: 0,
+            tint: .zero
         )
     }
 
@@ -770,7 +860,9 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         float4x4 transform;
         float2 viewportSize;
         float lineThickness;
-        float padding;
+        // How far every vertex is turned from its own colour to the tint.
+        float tintAmount;
+        float4 tint;
     };
 
     struct VertexOut {
@@ -804,7 +896,7 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
 
         VertexOut out;
         out.position = float4(position, 0.0, 1.0);
-        out.color = in.color;
+        out.color = mix(in.color, uniforms.tint, uniforms.tintAmount);
         out.pointCoord = pointCoord;
         out.isPoint = isPoint ? 1.0 : 0.0;
         return out;
@@ -834,7 +926,7 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         TextVertexOut out;
         out.position = uniforms.transform * float4(in.position, 0.0, 1.0);
         out.texCoord = in.texCoord;
-        out.color = in.color;
+        out.color = mix(in.color, uniforms.tint, uniforms.tintAmount);
         return out;
     }
 
@@ -857,7 +949,10 @@ struct MetalSelectionState {
     var vertices: [SIMD2<Float>] = []
     var edge: MetalSelectionEdge?
     var curve: MetalSelectionCurve?
+    /// Whole entities selected, by their place in `DXFScene.entities`.
+    var entities: Set<Int> = []
 
+    /// True when nothing is picked out for measuring.
     var isEmpty: Bool {
         vertices.isEmpty && edge == nil && curve == nil
     }
@@ -890,7 +985,8 @@ private struct RenderUniforms {
     var transform: simd_float4x4
     var viewportSize: SIMD2<Float>
     var lineThickness: Float
-    var padding: Float
+    var tintAmount: Float
+    var tint: SIMD4<Float>
 }
 
 private struct RenderContext {

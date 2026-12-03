@@ -20,7 +20,9 @@ struct MetalCanvas: View {
     var minimumContentInsets = ViewportInsets.zero
     var onPointerMoved: ((CGPoint, CGSize, ViewportInsets) -> Void)?
     var onPointerEnded: (() -> Void)?
-    var onSelectAt: ((CGPoint, CGSize, ViewportInsets) -> Void)?
+    /// A click or tap at a point; the last argument says whether it adds to
+    /// the selection (Shift or Command is down) or replaces it.
+    var onSelectAt: ((CGPoint, CGSize, ViewportInsets, Bool) -> Void)?
 
     @State private var dragStartPan: SIMD2<Float>?
 
@@ -73,8 +75,16 @@ struct MetalCanvas: View {
         SpatialTapGesture()
             .onEnded { value in
                 onPointerMoved?(value.location, size, contentInsets)
-                onSelectAt?(value.location, size, contentInsets)
+                onSelectAt?(value.location, size, contentInsets, extendsSelection)
             }
+    }
+
+    private var extendsSelection: Bool {
+        #if os(macOS)
+        return !NSEvent.modifierFlags.intersection([.shift, .command]).isEmpty
+        #else
+        return viewport.touchExtendsSelection
+        #endif
     }
 }
 
@@ -251,6 +261,9 @@ private final class TouchTrackingMetalView: MTKView {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
+        // The keys held on a keyboard, for the tap this touch may become.
+        let modifiers = event?.modifierFlags ?? []
+        viewportController?.touchExtendsSelection = modifiers.contains(.shift) || modifiers.contains(.command)
         if activeTouchCount(for: event) >= 2 {
             viewportController?.beginMultiTouchSequence()
         }

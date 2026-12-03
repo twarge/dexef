@@ -37,7 +37,19 @@
           "kind": "group",
           "path": "Document",
           "children": [
+            { "path": "ConvertedDocumentAdopter.swift", "target-membership": [ "DeXeF/compile-sources" ] },
             { "path": "DXFDocument.swift", "target-membership": [ "DeXeF/compile-sources" ] },
+          ],
+        }, {
+          "kind": "group",
+          "path": "Import",
+          "children": [
+            { "path": "DXFWriter.swift", "target-membership": [ "DeXeF/compile-sources" ] },
+            { "path": "PDFGlyphOutlines.swift", "target-membership": [ "DeXeF/compile-sources" ] },
+            { "path": "PDFVectorReader.swift", "target-membership": [ "DeXeF/compile-sources" ] },
+            { "path": "SVGSupport.swift", "target-membership": [ "DeXeF/compile-sources" ] },
+            { "path": "SVGVectorReader.swift", "target-membership": [ "DeXeF/compile-sources" ] },
+            { "path": "VectorDrawing.swift", "target-membership": [ "DeXeF/compile-sources" ] },
           ],
         }, {
           "kind": "group",
@@ -130,6 +142,8 @@
           "children": [
             { "path": "DistractionFreeChrome.swift", "target-membership": [ "DeXeF/compile-sources" ] },
             { "path": "DocumentTransferCommands.swift", "target-membership": [ "DeXeF/compile-sources" ] },
+            { "path": "EditingCommands.swift", "target-membership": [ "DeXeF/compile-sources" ] },
+            { "path": "EntityPicker.swift", "target-membership": [ "DeXeF/compile-sources" ] },
             { "path": "LayerSidebar.swift", "target-membership": [ "DeXeF/compile-sources" ] },
             { "path": "PreferencesView.swift", "target-membership": [ "DeXeF/compile-sources" ] },
             { "path": "ViewerView.swift", "target-membership": [ "DeXeF/compile-sources" ] },
@@ -214,7 +228,7 @@
         "ENABLE_APP_SANDBOX[sdk=macosx*]": "YES",
         "ENABLE_HARDENED_RUNTIME": "YES",
         "ENABLE_PREVIEWS": "YES",
-        "ENABLE_USER_SELECTED_FILES[sdk=macosx*]": "readonly",
+        "ENABLE_USER_SELECTED_FILES[sdk=macosx*]": "readwrite",
         "GCC_GENERATE_DEBUGGING_SYMBOLS[config=Release]": "YES",
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_FILE": "DeXeF/Info.plist",
