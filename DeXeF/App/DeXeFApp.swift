@@ -26,10 +26,8 @@ struct DeXeFApp: App {
         documentScene
 
         #if os(iOS) || os(visionOS)
-        if #available(iOS 18.0, *) {
-            DocumentGroupLaunchScene("DeXeF") {
-                DemoDocumentLaunchButton()
-            }
+        DocumentGroupLaunchScene("DeXeF") {
+            DemoDocumentLaunchButton()
         }
         #endif
 
@@ -42,31 +40,18 @@ struct DeXeFApp: App {
     }
 
     private var documentScene: some Scene {
-        #if os(iOS) || os(visionOS)
-        DocumentGroup(newDocument: DemoDocument.defaultDocument()) { file in
-            ViewerView(document: file.document, isEditable: file.isEditable, fileURL: file.fileURL) { change in
-                change(&file.document)
-            }
-                .equatable()
+        DocumentGroup { document in
+            DocumentSceneView(document: document)
                 .preferredColorScheme(AppTheme.stored(themeRawValue).colorScheme)
+        } makeDocument: { configuration, _ in
+            DXFDocument(configuration: configuration, newDrawing: DemoDocument.defaultDrawing)
         }
         .commands {
             ViewerCommands()
             EditingCommands()
+            #if os(iOS) || os(visionOS)
             NewWindowCommands()
-            DocumentTransferCommands()
-        }
-        #else
-        DocumentGroup(newDocument: DXFDocument()) { file in
-            ViewerView(document: file.document, isEditable: file.isEditable, fileURL: file.fileURL) { change in
-                change(&file.document)
-            }
-                .equatable()
-                .preferredColorScheme(AppTheme.stored(themeRawValue).colorScheme)
-        }
-        .commands {
-            ViewerCommands()
-            EditingCommands()
+            #endif
             DocumentTransferCommands()
             #if os(macOS)
             DemoDocumentCommands()
@@ -74,7 +59,31 @@ struct DeXeFApp: App {
             SidebarCommands()
             #endif
         }
-        #endif
+    }
+}
+
+/// A document's window: the viewer once the file has been read, and until
+/// then a sign that it is being read.
+private struct DocumentSceneView: View {
+    let document: DXFDocument
+
+    @Environment(\.documentConfiguration) private var documentConfiguration
+
+    var body: some View {
+        if let drawing = document.drawing {
+            ViewerView(
+                document: drawing,
+                isEditable: documentConfiguration?.isEditable ?? true,
+                fileURL: document.fileURL
+            ) { undoManager, change in
+                document.edit(undoManager: undoManager, change)
+            }
+                .equatable()
+        } else {
+            ProgressView()
+                .controlSize(.large)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 }
 
@@ -197,11 +206,11 @@ private struct NewWindowCommands: Commands {
     }
 }
 
-@available(iOS 18.0, *)
 private struct DemoDocumentLaunchButton: View {
     var body: some View {
         // The template overload creates an empty file on hardware. The plain
-        // button asks DocumentGroup to serialize its demo-filled default value.
+        // button asks the new document for what its file starts with, which
+        // is the demo: see `DemoDocument.defaultDrawing()`.
         NewDocumentButton("Open Demo Document")
     }
 }
@@ -223,7 +232,7 @@ private enum DemoDocument {
         return nil
     }
 
-    static func document() throws -> DXFDocument {
+    static func drawing() throws -> DXFDrawing {
         guard let bundledURL else {
             throw CocoaError(.fileNoSuchFile)
         }
@@ -231,23 +240,25 @@ private enum DemoDocument {
         guard !data.isEmpty else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        return try DXFDocument(url: bundledURL)
+        return try DXFDrawing(url: bundledURL)
     }
 
-    /// Supplies the value serialized by the plain iOS NewDocumentButton.
-    /// On macOS a new document is an empty drawing, not the demo.
-    static func defaultDocument() -> DXFDocument {
+    /// What a new document starts as. On iOS and visionOS that is the demo,
+    /// written out by the plain NewDocumentButton; on macOS a new document
+    /// is an empty drawing.
+    @MainActor
+    static func defaultDrawing() -> DXFDrawing {
         #if os(iOS) || os(visionOS)
         do {
-            let document = try document()
-            NSLog("DeXeF: prepared %d-byte demo document", document.data.count)
-            return document
+            let drawing = try drawing()
+            NSLog("DeXeF: prepared %d-byte demo document", drawing.data.count)
+            return drawing
         } catch {
             NSLog("DeXeF: could not prepare demo document — %@", error.localizedDescription)
-            return DXFDocument()
+            return DXFDrawing()
         }
         #else
-        return DXFDocument()
+        return DXFDrawing()
         #endif
     }
 }

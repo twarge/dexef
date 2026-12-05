@@ -1,13 +1,16 @@
 // Copyright (C) 2026 Twarge LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import Combine
 import CoreGraphics
+import Observation
 import simd
 
-final class ViewportController: ObservableObject {
-    let objectWillChange = ObservableObjectPublisher()
-
+/// Where the drawing sits in its view. Only `zoom` and `pan` are observed,
+/// and each method sets one only when its value really changes, so a view
+/// that reads them is drawn again once per change and not at all otherwise.
+/// The Metal canvas does not wait for that: it reads both on every frame.
+@Observable
+final class ViewportController {
     private(set) var zoom: Float = 1.0
     private(set) var pan = SIMD2<Float>(0, 0)
 
@@ -16,13 +19,13 @@ final class ViewportController: ObservableObject {
     // SwiftUI drag gesture must not apply pan updates: when a second finger
     // lands mid-drag, the drag's translation snaps to the two-finger centroid,
     // and applying that leap against the single-finger baseline jumps the view.
-    // Not published: it only gates gesture handlers and never affects layout.
-    private(set) var isMultiTouchSequenceActive = false
+    // Not observed: it only gates gesture handlers and never affects layout.
+    @ObservationIgnored private(set) var isMultiTouchSequenceActive = false
 
     // Whether Shift or Command was down when the touch now on the canvas
-    // began: a tap then adds to the selection. Not published, like the flag
+    // began: a tap then adds to the selection. Not observed, like the flag
     // above.
-    var touchExtendsSelection = false
+    @ObservationIgnored var touchExtendsSelection = false
 
     func beginMultiTouchSequence() {
         isMultiTouchSequenceActive = true
@@ -34,7 +37,6 @@ final class ViewportController: ObservableObject {
 
     func reset() {
         guard zoom != 1.0 || pan != SIMD2<Float>(0, 0) else { return }
-        objectWillChange.send()
         zoom = 1.0
         pan = SIMD2(0, 0)
     }
@@ -43,7 +45,6 @@ final class ViewportController: ObservableObject {
         let nextZoom = clampedZoom(zoom)
         guard nextZoom.isFinite, pan.x.isFinite, pan.y.isFinite else { return }
         guard nextZoom != self.zoom || pan != self.pan else { return }
-        objectWillChange.send()
         self.zoom = nextZoom
         self.pan = pan
     }
@@ -51,8 +52,6 @@ final class ViewportController: ObservableObject {
     func setZoom(_ value: Float) {
         let nextZoom = clampedZoom(value)
         guard nextZoom != zoom else { return }
-
-        objectWillChange.send()
         zoom = nextZoom
     }
 
@@ -73,7 +72,6 @@ final class ViewportController: ObservableObject {
         let nextPan = pan * appliedScale + (anchor - fitOffset) * (1.0 - appliedScale)
         guard nextZoom != zoom || nextPan != pan else { return }
 
-        objectWillChange.send()
         pan = nextPan
         zoom = nextZoom
     }
@@ -105,7 +103,6 @@ final class ViewportController: ObservableObject {
 
         guard nextZoom != zoom || nextPan != pan else { return }
 
-        objectWillChange.send()
         pan = nextPan
         zoom = nextZoom
     }
@@ -118,7 +115,6 @@ final class ViewportController: ObservableObject {
         let nextPan = SIMD2(start.x + x, start.y + y)
         guard nextPan != pan else { return }
 
-        objectWillChange.send()
         pan = nextPan
     }
 

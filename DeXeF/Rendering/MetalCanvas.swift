@@ -16,7 +16,7 @@ struct MetalCanvas: View {
     let visibleLayers: Set<String>
     let renderStyle: DXFRenderStyle
     var selectionState = MetalSelectionState()
-    @ObservedObject var viewport: ViewportController
+    let viewport: ViewportController
     var minimumContentInsets = ViewportInsets.zero
     var onPointerMoved: ((CGPoint, CGSize, ViewportInsets) -> Void)?
     var onPointerEnded: (() -> Void)?

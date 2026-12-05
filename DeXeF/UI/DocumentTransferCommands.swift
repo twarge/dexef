@@ -39,7 +39,7 @@ enum DocumentExportFormat: String, CaseIterable, Identifiable {
 }
 
 enum DocumentTransfer {
-    static func data(for document: DXFDocument, format: DocumentExportFormat) -> Data? {
+    static func data(for document: DXFDrawing, format: DocumentExportFormat) -> Data? {
         switch format {
         case .dxf:
             return document.data
@@ -51,12 +51,12 @@ enum DocumentTransfer {
         }
     }
 
-    static func exportFilename(for document: DXFDocument, format: DocumentExportFormat) -> String {
+    static func exportFilename(for document: DXFDrawing, format: DocumentExportFormat) -> String {
         let base = (document.displayName as NSString).deletingPathExtension
         return base.isEmpty ? "Drawing" : base
     }
 
-    static func copyToPasteboard(_ document: DXFDocument, format: DocumentExportFormat) {
+    static func copyToPasteboard(_ document: DXFDrawing, format: DocumentExportFormat) {
         switch format {
         case .dxf:
             setPasteboardText(document.text)
@@ -179,7 +179,7 @@ enum DocumentTransfer {
 /// the share affordances on both platforms. Constructing it is a value copy;
 /// the DXF, PDF, or PNG bytes are only produced when a share target asks.
 struct DocumentShareFile: Transferable {
-    var document: DXFDocument
+    var document: DXFDrawing
     var format: DocumentExportFormat
 
     var filename: String {
@@ -229,9 +229,8 @@ struct DocumentShareFile: Transferable {
 }
 
 /// Write-only payload for `fileExporter`.
-struct DataExportDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [] }
-    static var writableContentTypes: [UTType] { [.dxf, .pdf, .png] }
+final class DataExportDocument: WritableDocument, Sendable {
+    static let writableContentTypes: [UTType] = [.dxf, .pdf, .png]
 
     let data: Data
 
@@ -239,13 +238,12 @@ struct DataExportDocument: FileDocument {
         self.data = data
     }
 
-    init(configuration: ReadConfiguration) throws {
-        throw CocoaError(.fileReadUnsupportedScheme)
+    func writer(configuration: sending WriteConfiguration) -> sending FileWrapperDocumentWriter<Data> {
+        FileWrapperDocumentWriter(configuration) { data, _ in FileWrapper(regularFileWithContents: data) }
     }
 
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: data)
-    }
+    @MainActor
+    func snapshot(contentType: UTType) async throws -> sending Data { data }
 }
 
 struct DocumentTransferCommands: Commands {
@@ -309,7 +307,7 @@ struct DocumentTransferCommands: Commands {
     // through ActiveViewerDocument at invocation time instead, and the items
     // stay enabled (they no-op without a document). macOS keys focused values
     // off the key window, so they work as-is and drive the disabled state.
-    private var resolvedDocument: DXFDocument? {
+    private var resolvedDocument: DXFDrawing? {
         #if os(macOS)
         return document
         #else
@@ -364,7 +362,7 @@ private enum DocumentSharePresenter {
     private static var activePicker: NSSharingServicePicker?
     private static let pickerDelegate = PickerDelegate()
 
-    static func share(_ document: DXFDocument, format: DocumentExportFormat) {
+    static func share(_ document: DXFDrawing, format: DocumentExportFormat) {
         guard let url = try? DocumentShareFile(document: document, format: format).writeTemporaryFile(),
               let anchor = NSApp.keyWindow?.contentView
         else {
@@ -403,7 +401,7 @@ private enum DocumentSharePresenter {
 final class ActiveViewerDocument {
     static let shared = ActiveViewerDocument()
 
-    var document: DXFDocument?
+    var document: DXFDrawing?
     var exportAction: ((DocumentExportFormat) -> Void)?
     var deleteSelectionAction: (() -> Void)?
     var selectAllEntitiesAction: (() -> Void)?
@@ -462,7 +460,7 @@ private enum ClipboardDocumentOpener {
 #endif
 
 struct ViewerDocumentKey: FocusedValueKey {
-    typealias Value = DXFDocument
+    typealias Value = DXFDrawing
 }
 
 struct ExportDocumentActionKey: FocusedValueKey {
@@ -470,7 +468,7 @@ struct ExportDocumentActionKey: FocusedValueKey {
 }
 
 extension FocusedValues {
-    var viewerDocument: DXFDocument? {
+    var viewerDocument: DXFDrawing? {
         get { self[ViewerDocumentKey.self] }
         set { self[ViewerDocumentKey.self] = newValue }
     }

@@ -9,20 +9,19 @@ import AppKit
 #endif
 
 struct ViewerView: View {
-    let document: DXFDocument
+    let document: DXFDrawing
     /// False for a file that can only be read: nothing in it is changed.
     let isEditable: Bool
     /// Where the document is kept, once it is kept somewhere.
     let fileURL: URL?
     /// Changes the document where it is kept, which hands the view the
-    /// changed one in turn.
+    /// changed drawing in turn. The undo manager is the one to tell how
+    /// the change is undone.
     ///
-    /// The view is not given the document as a `Binding`. SwiftUI takes a
-    /// view that holds one to a file's document to have changed whenever
-    /// anything in its environment has, and draws it again; drawn, this
-    /// view publishes its commands' actions, which on iOS can change the
-    /// environment. The two then chase each other without end.
-    private let editDocument: (_ change: (inout DXFDocument) -> Void) -> Void
+    /// The view is given the drawing as a value and not the document it
+    /// belongs to: it is drawn again when the drawing is another one (see
+    /// `==`) and not for anything else that happens to the document.
+    private let editDocument: (_ undoManager: UndoManager?, _ change: (inout DXFDrawing) -> Void) -> Void
     /// What the view was made for: see `==`.
     private nonisolated let identity: Identity
 
@@ -84,13 +83,13 @@ struct ViewerView: View {
     // system back button leads to the layer list and the Document row returns.
     @State private var preferredCompactColumn = NavigationSplitViewColumn.detail
     @State private var interactionGeometry: ViewerInteractionGeometry?
-    @StateObject private var viewport = ViewportController()
+    @State private var viewport = ViewportController()
 
     init(
-        document: DXFDocument,
+        document: DXFDrawing,
         isEditable: Bool,
         fileURL: URL?,
-        editDocument: @escaping (_ change: (inout DXFDocument) -> Void) -> Void
+        editDocument: @escaping (_ undoManager: UndoManager?, _ change: (inout DXFDrawing) -> Void) -> Void
     ) {
         self.document = document
         self.isEditable = isEditable
@@ -434,7 +433,7 @@ struct ViewerView: View {
     private func deleteSelection() {
         guard canDeleteSelection else { return }
         let entities = selectedEntities
-        editDocument { $0.removeEntities(entities) }
+        editDocument(undoManager) { $0.removeEntities(entities) }
         undoManager?.setActionName("Delete")
     }
 
@@ -772,7 +771,7 @@ private struct SidebarWidthPreferenceKey: PreferenceKey {
 
 private struct ViewerInteractionOverlay: View {
     let renderStyle: DXFRenderStyle
-    @ObservedObject var viewport: ViewportController
+    let viewport: ViewportController
     let interactionGeometry: ViewerInteractionGeometry?
     let pointerLocation: CGPoint?
     let showsHUD: Bool
@@ -1795,7 +1794,7 @@ private struct ToolbarTopInsetReporter: NSViewRepresentable {
 private final class ToolbarTopInsetReportingView: NSView {
     var onChange: ((CGFloat) -> Void)?
     private var lastReportedTopInset: CGFloat = -1
-    nonisolated(unsafe) private var resizeObserver: NSObjectProtocol?
+    private var resizeObserver: NSObjectProtocol?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -1825,7 +1824,7 @@ private final class ToolbarTopInsetReportingView: NSView {
         reportSoon()
     }
 
-    deinit {
+    isolated deinit {
         if let resizeObserver {
             NotificationCenter.default.removeObserver(resizeObserver)
         }
