@@ -122,6 +122,12 @@ enum ScreenshotMode {
     #endif
 
     #if os(macOS)
+    /// Posted, with the window, once a screenshot has given a window its
+    /// size. A sidebar asked for before then can have been folded away while
+    /// the window was still too narrow for it, so the viewer lays itself out
+    /// again.
+    static let windowSized = Notification.Name("DeXeFScreenshotWindowSized")
+
     /// The window size the screenshot wants, from `-ScreenshotWindow WxH`.
     static var windowSize: CGSize? {
         guard isOn, let text = defaults.string(forKey: "ScreenshotWindow") else { return nil }
@@ -178,6 +184,7 @@ private struct ScreenshotWindowSizer: NSViewRepresentable {
                 )
                 NSApp.activate()
                 window.makeKeyAndOrderFront(nil)
+                NotificationCenter.default.post(name: ScreenshotMode.windowSized, object: window)
             }
         }
     }

@@ -8,13 +8,19 @@
 
 DeXeF views DXF files on Apple devices. Open a drawing and pan, zoom, and read off coordinates against a reference grid, with every layer just a toggle away. On macOS, DeXeF also provides Quick Look previews and Finder thumbnails, so you can peek at a DXF file without opening the app.
 
-![DeXeF on macOS](docs/screenshots/DeXeF-macOS.avif)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/DeXeF-macOS-dark.avif">
+  <img src="docs/screenshots/DeXeF-macOS.avif" alt="DeXeF on macOS">
+</picture>
 
 There are many DXF viewers on the App Store, but all of them are terrible and cost too much. This one is free, and hopefully broadly functional.
 
 Open the sidebar to see the drawing's layers and control their visibility.
 
-![DeXeF's layer sidebar on macOS](docs/screenshots/DeXeF-macOS-Detail.avif)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/DeXeF-macOS-Detail-dark.avif">
+  <img src="docs/screenshots/DeXeF-macOS-Detail.avif" alt="DeXeF's layer sidebar on macOS">
+</picture>
 
 A readout in the corner tracks the pointer's coordinates and the current grid spacing. Select two vertices or a line to get a distance measurement.
 

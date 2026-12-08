@@ -190,6 +190,11 @@ struct ViewerView: View {
             .onAppear {
                 prepareForCurrentDocument()
             }
+            #if os(macOS)
+            .onReceive(NotificationCenter.default.publisher(for: ScreenshotMode.windowSized)) { _ in
+                applyScreenshotLayout()
+            }
+            #endif
             .onChange(of: document.id) { _, _ in
                 prepareForCurrentDocument()
             }
@@ -505,7 +510,8 @@ struct ViewerView: View {
 
     // Screenshot mode opens every window the same way: the layer sidebar as
     // `-ShowLayerSidebar` asks, and the drawing fitted (see `restoreViewport()`),
-    // whatever the window was left as.
+    // whatever the window was left as. On the Mac it is applied again once the
+    // window has its screenshot size (`ScreenshotMode.windowSized`).
     private func applyScreenshotLayout() {
         guard ScreenshotMode.isOn else { return }
         let showsSidebar = ScreenshotMode.showsLayerSidebar
