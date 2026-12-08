@@ -4,7 +4,7 @@
 SCHEME := DeXeF
 CONFIGURATION := Debug
 
-.PHONY: all icons macos ios clean
+.PHONY: all icons macos ios screenshots clean
 
 all: macos
 
@@ -21,6 +21,12 @@ macos:
 
 ios:
 	xcodebuild build -scheme $(SCHEME) -configuration $(CONFIGURATION) -destination 'generic/platform=iOS Simulator'
+
+# Captures the screenshots README.md shows, light and dark, on iPhone and Mac,
+# into docs/screenshots: see Scripts/screenshots.sh. The Mac shots take the
+# screen for a few seconds each.
+screenshots:
+	Scripts/screenshots.sh --install
 
 clean:
 	xcodebuild clean -scheme $(SCHEME) -configuration $(CONFIGURATION) -destination 'platform=macOS'

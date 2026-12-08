@@ -19,6 +19,8 @@ struct DeXeFApp: App {
         // A new drawing has nothing in it to look at, so the app starts by
         // asking for a file to open rather than with an empty document.
         UserDefaults.standard.register(defaults: ["NSShowAppCentricOpenPanelInsteadOfUntitledFile": true])
+        #else
+        ScreenshotMode.start()
         #endif
     }
 
@@ -43,6 +45,9 @@ struct DeXeFApp: App {
         DocumentGroup { document in
             DocumentSceneView(document: document)
                 .preferredColorScheme(AppTheme.stored(themeRawValue).colorScheme)
+                #if os(macOS)
+                .screenshotWindow()
+                #endif
         } makeDocument: { configuration, _ in
             DXFDocument(configuration: configuration, newDrawing: DemoDocument.defaultDrawing)
         }
@@ -220,7 +225,7 @@ private struct DemoDocumentLaunchButton: View {
 /// hosting process's main bundle happens to be.
 private final class DeXeFBundleToken {}
 
-private enum DemoDocument {
+enum DemoDocument {
     static var bundledURL: URL? {
         // The bundle holding this code first: `Bundle.main` is wrong in any
         // process that isn't the app itself.

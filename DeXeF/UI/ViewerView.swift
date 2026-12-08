@@ -330,6 +330,7 @@ struct ViewerView: View {
         }
         .ignoresSafeArea(.container)
         #if !os(macOS)
+        .screenshotDocumentShown(title: documentTitle)
         // Attached to the full-bleed layer so hover heights stay measured from
         // the top edge of the window, where the hidden chrome returns.
         .overlay(alignment: .top) {
@@ -472,6 +473,7 @@ struct ViewerView: View {
     // (reading them from `.task`/escaping closures warns and returns defaults).
     private func prepareForCurrentDocument() {
         publishActiveDocument()
+        applyScreenshotLayout()
         visibleLayers = Set(document.scene.layers.filter(\.isVisibleByDefault).map(\.name))
         pointerLocation = nil
         clearSelection()
@@ -494,11 +496,21 @@ struct ViewerView: View {
     // Restore the persisted zoom/pan on (re)appearance — including scene state
     // restoration — falling back to a fitted reset when nothing is stored yet.
     private func restoreViewport() {
-        if hasSavedViewport {
+        if hasSavedViewport && !ScreenshotMode.isOn {
             viewport.restore(zoom: Float(storedZoom), pan: SIMD2(Float(storedPanX), Float(storedPanY)))
         } else {
             viewport.reset()
         }
+    }
+
+    // Screenshot mode opens every window the same way: the layer sidebar as
+    // `-ShowLayerSidebar` asks, and the drawing fitted (see `restoreViewport()`),
+    // whatever the window was left as.
+    private func applyScreenshotLayout() {
+        guard ScreenshotMode.isOn else { return }
+        let showsSidebar = ScreenshotMode.showsLayerSidebar
+        sidebarVisibilityRawValue = (showsSidebar ? NavigationSplitViewVisibility.all : .detailOnly).storageValue
+        preferredCompactColumn = showsSidebar ? .sidebar : .detail
     }
 
     private func showDocumentColumn() {
@@ -1898,6 +1910,8 @@ private struct WindowChromeConfigurator: NSViewRepresentable {
         // itself uses the standard opaque appearance.
         window.styleMask.insert(.fullSizeContentView)
         window.toolbarStyle = .unified
+        // A screenshot gives the window its own size (see ScreenshotMode).
+        guard !ScreenshotMode.isOn else { return }
         window.setFrameAutosaveName("DeXeFDocumentWindow")
         window.isRestorable = true
     }

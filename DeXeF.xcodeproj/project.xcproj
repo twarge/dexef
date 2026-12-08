@@ -32,6 +32,7 @@
           "path": "App",
           "children": [
             { "path": "DeXeFApp.swift", "target-membership": [ "DeXeF/compile-sources" ] },
+            { "path": "ScreenshotMode.swift", "target-membership": [ "DeXeF/compile-sources" ] },
           ],
         }, {
           "kind": "group",
