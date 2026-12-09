@@ -22,9 +22,9 @@ macos:
 ios:
 	xcodebuild build -scheme $(SCHEME) -configuration $(CONFIGURATION) -destination 'generic/platform=iOS Simulator'
 
-# Captures the screenshots README.md shows, light and dark, on iPhone and Mac,
-# into docs/screenshots: see Scripts/screenshots.sh. The Mac shots take the
-# screen for a few seconds each.
+# Captures the screenshots README.md shows, light and dark, on iPhone, iPad
+# and Mac, into docs/screenshots: see Scripts/screenshots.sh. The Mac shots
+# take the screen for a few seconds each.
 screenshots:
 	Scripts/screenshots.sh --install
 

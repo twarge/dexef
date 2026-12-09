@@ -35,9 +35,9 @@ swift Scripts/GenerateBlueprintIcons.swift
 
 ## Screenshots
 
-The screenshots in [screenshots/](screenshots/), which the README shows, are made by `Scripts/screenshots.sh`: the bundled demo drawing on an iPhone simulator and on the Mac, in light and dark. `make screenshots` runs it and installs the results as AVIF; `Scripts/screenshots.sh --help` lists its options. It needs ImageMagick (`brew install imagemagick`), and the Mac shots need Screen Recording permission and the screen to themselves for a few seconds each.
+The screenshots in [screenshots/](screenshots/), which the README shows, are made by `Scripts/screenshots.sh`: the bundled demo drawing on iPhone and iPad simulators and on the Mac, in light and dark. `make screenshots` runs it and installs the results as AVIF; `Scripts/screenshots.sh --help` lists its options. It needs ImageMagick (`brew install imagemagick`), and the Mac shots need Screen Recording permission and the screen to themselves for a few seconds each.
 
-The app takes launch arguments for it, honoured only with `-ScreenshotMode YES`: see `DeXeF/App/ScreenshotMode.swift`. The landscape iPad shot is still made by hand, because nothing can turn a simulator from a script yet.
+The app takes launch arguments for it, honoured only with `-ScreenshotMode YES`: see `DeXeF/App/ScreenshotMode.swift`.
 
 The scripts in `Scripts/screenshots/` are Twarge's shared screenshot kit, the same in every app: change `kit.sh` in one app and copy it to the others.
 
