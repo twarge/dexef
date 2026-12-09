@@ -26,10 +26,6 @@ IPHONE="iPhone 17 Pro"                    # 1206x2622, the App Store's 6.3-inch 
 IPAD="iPad Pro 13-inch (M5)"              # 2064x2752, the App Store's 13-inch size
 DEMO=DeXeF/Resources/DemoEntities.dxf
 
-# An iPad shows the date beside the time, so its status bar is pinned to this
-# moment, not just to 9:41, or its shot would change every day.
-IPAD_MOMENT=2026-01-13T09:41:00
-
 # shot name : layer sidebar : window size in points, on the Mac. An empty name
 # is the main shot. The names are the ones README.md shows.
 MAC_SHOTS=(":NO:660x680" "Detail:YES:820x700")
@@ -52,15 +48,9 @@ blank() {
 # capture made before the note is of that, and is made again.
 sim_shots() {
     local platform=$1 type=$2; shift 2
-    local udid data shown look out attempt moment
+    local udid data shown look out attempt
     kit_step "Preparing $APP Screenshots ($type)"
     udid=$(kit_sim "$type")
-    if [[ $type == iPad* ]]; then
-        # simctl takes only this spelling: fractional seconds, and the Mac's
-        # zone on that date with a colon in it.
-        moment=$(date -j -f %Y-%m-%dT%H:%M:%S $IPAD_MOMENT +%Y-%m-%dT%H:%M:%S.000%z | sed -E 's/([0-9]{2})$/:\1/')
-        xcrun simctl status_bar $udid override --time $moment
-    fi
     kit_sim_install $udid $DERIVED/Build/Products/Debug-iphonesimulator/DeXeF.app
     data=$(kit_sim_data $udid $BUNDLE_ID)
     shown=$data/tmp/ScreenshotDocumentShown
