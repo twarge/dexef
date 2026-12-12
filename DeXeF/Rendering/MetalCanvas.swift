@@ -18,6 +18,9 @@ struct MetalCanvas: View {
     var selectionState = MetalSelectionState()
     let viewport: ViewportController
     var minimumContentInsets = ViewportInsets.zero
+    /// Plays the canvas's haptics. Where a view is what plays them, it is
+    /// told the canvas's.
+    var haptics: ViewerCanvasHaptics?
     var onPointerMoved: ((CGPoint, CGSize, ViewportInsets) -> Void)?
     var onPointerEnded: (() -> Void)?
     /// A click or tap at a point; the last argument says whether it adds to
@@ -31,7 +34,7 @@ struct MetalCanvas: View {
             let contentInsets = ViewportInsets(proxy.safeAreaInsets).merged(withMinimum: minimumContentInsets)
             let style = renderStyle.withContentInsets(contentInsets)
 
-            MetalCanvasView(scene: scene, visibleLayers: visibleLayers, viewport: viewport, renderStyle: style, selectionState: selectionState)
+            canvasView(style: style)
                 .background(renderStyle.palette.background.swiftUIColor)
                 .gesture(dragGesture(in: proxy.size))
                 .simultaneousGesture(selectionGesture(in: proxy.size, contentInsets: contentInsets))
@@ -45,6 +48,16 @@ struct MetalCanvas: View {
                 }
                 .crosshairCursor()
         }
+    }
+
+    private func canvasView(style: DXFRenderStyle) -> MetalCanvasView {
+        #if os(macOS)
+        // A Mac's haptics play on the trackpad, whatever view the pointer
+        // is over.
+        MetalCanvasView(scene: scene, visibleLayers: visibleLayers, viewport: viewport, renderStyle: style, selectionState: selectionState)
+        #else
+        MetalCanvasView(scene: scene, visibleLayers: visibleLayers, viewport: viewport, renderStyle: style, selectionState: selectionState, haptics: haptics)
+        #endif
     }
 
     private func dragGesture(in size: CGSize) -> some Gesture {
@@ -74,8 +87,11 @@ struct MetalCanvas: View {
     private func selectionGesture(in size: CGSize, contentInsets: ViewportInsets) -> some Gesture {
         SpatialTapGesture()
             .onEnded { value in
-                onPointerMoved?(value.location, size, contentInsets)
+                // The click before the cursor it brings with it: by the time
+                // the cursor is heard of, what it is on is what was clicked,
+                // and no landing for a haptic to mark.
                 onSelectAt?(value.location, size, contentInsets, extendsSelection)
+                onPointerMoved?(value.location, size, contentInsets)
             }
     }
 
@@ -229,6 +245,8 @@ struct MetalCanvasView: UIViewRepresentable {
     let viewport: ViewportController
     let renderStyle: DXFRenderStyle
     let selectionState: MetalSelectionState
+    /// Plays its haptics in the view, at the place in it they happened.
+    var haptics: ViewerCanvasHaptics?
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -240,12 +258,14 @@ struct MetalCanvasView: UIViewRepresentable {
 
     func updateUIView(_ view: MTKView, context: Context) {
         (view as? TouchTrackingMetalView)?.viewportController = viewport
+        haptics?.attach(to: view)
         context.coordinator.update(scene: scene, visibleLayers: visibleLayers, viewport: viewport, renderStyle: renderStyle, selectionState: selectionState)
     }
 
     private func makeView(context: Context) -> MTKView {
         let view = TouchTrackingMetalView(frame: .zero, device: MTLCreateSystemDefaultDevice())
         view.viewportController = viewport
+        haptics?.attach(to: view)
         context.coordinator.attach(to: view, viewport: viewport)
         context.coordinator.update(scene: scene, visibleLayers: visibleLayers, viewport: viewport, renderStyle: renderStyle, selectionState: selectionState)
         return view

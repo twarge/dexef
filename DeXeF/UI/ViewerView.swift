@@ -84,6 +84,7 @@ struct ViewerView: View {
     @State private var preferredCompactColumn = NavigationSplitViewColumn.detail
     @State private var interactionGeometry: ViewerInteractionGeometry?
     @State private var viewport = ViewportController()
+    @State private var haptics = ViewerCanvasHaptics()
 
     init(
         document: DXFDrawing,
@@ -300,11 +301,14 @@ struct ViewerView: View {
                 selectionState: metalSelectionState,
                 viewport: viewport,
                 minimumContentInsets: contentInsets,
-                onPointerMoved: { location, _, _ in
+                haptics: haptics,
+                onPointerMoved: { location, size, canvasInsets in
                     pointerLocation = location
+                    cursorMoved(to: location, in: size, contentInsets: canvasInsets)
                 },
                 onPointerEnded: {
                     pointerLocation = nil
+                    haptics.cursorSnapped(to: nil, at: nil, measuring: isMeasuring)
                 },
                 onSelectAt: selectGeometry
             )
@@ -370,6 +374,8 @@ struct ViewerView: View {
         if let snap = snapshot.snappedVertex(near: location) {
             selectedEdge = nil
             selectedCurve = nil
+            // The click put the cursor here: no landing for a haptic to mark.
+            haptics.cursorPlaced(on: snap.point)
 
             if let existingIndex = selectedVertices.firstIndex(where: { simd_distance($0, snap.point) <= snapshot.modelTolerance }) {
                 selectedVertices.remove(at: existingIndex)
@@ -379,6 +385,10 @@ struct ViewerView: View {
             selectedVertices.append(snap.point)
             if selectedVertices.count > 2 {
                 selectedVertices.removeFirst(selectedVertices.count - 2)
+            }
+            if selectedVertices.count == 2 {
+                // The second point: there is a distance to read.
+                haptics.play(.goalReached, at: snap.screenPoint)
             }
             return
         }
@@ -417,6 +427,21 @@ struct ViewerView: View {
         selectedVertices.removeAll()
         selectedEdge = nil
         selectedCurve = nil
+    }
+
+    /// A measurement is under way: its first point is placed, and its second
+    /// is still to choose.
+    private var isMeasuring: Bool {
+        selectedVertices.count == 1
+    }
+
+    /// The pointer moved over the canvas, or a click brought the cursor
+    /// there. The vertex it snaps to is the one the snap marker shows, and
+    /// landing on it during a measurement takes a haptic tap
+    /// (`ViewerCanvasHaptics`).
+    private func cursorMoved(to location: CGPoint, in size: CGSize, contentInsets: ViewportInsets) {
+        let snap = interactionSnapshot(size: size, contentInsets: contentInsets)?.snappedVertex(near: location)
+        haptics.cursorSnapped(to: snap?.point, at: snap?.screenPoint, measuring: isMeasuring)
     }
 
     // MARK: Editing

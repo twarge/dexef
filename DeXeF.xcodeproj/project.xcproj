@@ -147,6 +147,8 @@
             { "path": "EntityPicker.swift", "target-membership": [ "DeXeF/compile-sources" ] },
             { "path": "LayerSidebar.swift", "target-membership": [ "DeXeF/compile-sources" ] },
             { "path": "PreferencesView.swift", "target-membership": [ "DeXeF/compile-sources" ] },
+            { "path": "ViewerCanvasHaptics.swift", "target-membership": [ "DeXeF/compile-sources" ] },
+            { "path": "ViewerSnapFeedback.swift", "target-membership": [ "DeXeF/compile-sources" ] },
             { "path": "ViewerView.swift", "target-membership": [ "DeXeF/compile-sources" ] },
             {
               "path": "ViewportController.swift",

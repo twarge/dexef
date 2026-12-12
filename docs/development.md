@@ -13,6 +13,7 @@ DeXeF views DXF files on Apple devices, and makes small changes to them. There a
 - Layer sidebar with per-layer visibility toggles and entity counts.
 - Coordinate readout with an adaptive reference grid and unit conversion.
 - Snap to vertices, edges, and curves; select two vertices, an edge, or a curve to measure distance.
+- Haptic feedback while measuring between two vertices: with the first selected, a tap as the pointer snaps to each vertex on the way to the second, and a firmer one when the second is selected. It plays on a Force Touch trackpad, an iPhone, or an iPad with Apple Pencil Pro or a haptic trackpad.
 - Quick Look previews and Finder thumbnails on macOS, so DXF files preview without opening the app.
 - Light editing: click or tap an entity to select it (Shift- or Command-click for more, Select All for everything) and delete it, with undo. The rest of the file is saved exactly as it was read.
 - Opens SVG and PDF drawings converted to DXF (lines, arcs, circles, splines, text and layers, in millimetres). On the Mac the result is a new DXF document, saved with Save; elsewhere it is exported or shared as a DXF file. Filled shapes can be given solid hatches, and PDF text drawn as the outlines of its letters in the page's own fonts.
